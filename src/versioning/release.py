@@ -130,7 +130,7 @@ def data_checks(root: Path) -> list[dict]:
 
 
 def advisor_checks(champion_version: int) -> list[dict]:
-    """Load the real network and planner offline, check the model source, parity and two Delhi trips."""
+    """Load the real network and planner offline, then check the model source, parity and Delhi trips."""
     from advisor.network import load_network
     from advisor.planner import IST, Advisor
 
@@ -143,12 +143,19 @@ def advisor_checks(champion_version: int) -> list[dict]:
     out.append(check("prediction_parity_with_deployment", parity.get("ok") is True, parity.get("detail", "not run")))
     depart = datetime(2026, 11, 23, 17, 10, tzinfo=IST)  # a Monday evening peak
     lines, used_model, ok = [], 0, True
-    for a, b in (("Lajpat Nagar", "Karol Bagh"), ("Chirag Delhi", "Nehru Place Terminal")):
+    # The Chirag Delhi locality boards east of the entry gate. North Point boards inside it.
+    for a, b in (("Lajpat Nagar", "Karol Bagh"), ("Chirag Delhi", "Nehru Place Terminal"),
+                 ("North Point (Nursing Home)", "Nehru Place Terminal")):
         try:
             origin, destination = adv.search_places(a, online=False)[0], adv.search_places(b, online=False)[0]
             result = adv.plan(origin, destination, depart)
             journeys = result["journeys"]
-            used_model += sum(j["uses_bus_model"] for j in journeys)
+            for journey in journeys:
+                for leg in journey["legs"]:
+                    prediction = leg.get("bus_model") or {}
+                    if (prediction.get("applied") is True and prediction.get("model_source") == "registry_champion"
+                            and prediction.get("model_version") == champion_version):
+                        used_model += 1
             top = journeys[0]
             lines.append(f"{a} -> {b}: {len(journeys)} options, top {' + '.join(top['modes'])} "
                          f"{top['duration_min']} min Rs {top['fare_inr']}")
@@ -156,7 +163,7 @@ def advisor_checks(champion_version: int) -> list[dict]:
             ok = False
             lines.append(f"{a} -> {b}: {type(exc).__name__}: {exc}")
     out.append(check("sample_delhi_plans", ok and used_model > 0,
-                     "; ".join(lines) + f"; options using the bus model: {used_model}"))
+                     "; ".join(lines) + f"; ride legs using champion v{champion_version}: {used_model}"))
     return out
 
 

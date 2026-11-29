@@ -116,7 +116,7 @@ export default function App() {
           <div className="topbar-actions">
             {kpis?.champion && (
               <span className="champion-chip">
-                <span className="pulse" /> Serving <strong>v{kpis.champion}</strong>
+                <span className="pulse" /> Bus champion <strong>v{kpis.champion}</strong>
                 {kpis.previous && <span className="muted"> · rollback v{kpis.previous}</span>}
               </span>
             )}

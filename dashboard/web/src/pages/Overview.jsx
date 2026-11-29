@@ -4,6 +4,8 @@ import { CHECK_LABEL, num, SEGMENT_ORDER, SEGMENT_SHORT, signed, versionColor } 
 
 export default function Overview({ state, go }) {
   const { kpis, pipeline, monitoring, registry } = state;
+  const advisor = registry?.versions.find((v) => v.version === registry.aliases.advisor && v.release);
+  const checks = advisor?.gate?.checks || [];
   const done = pipeline.filter((s) => s.status === 'PASS').length;
   const maeDelta = kpis.champion_mae != null && kpis.v1_mae != null ? kpis.champion_mae - kpis.v1_mae : null;
   const natural = monitoring?.scenarios.find((s) => s.name === 'natural');
@@ -14,32 +16,39 @@ export default function Overview({ state, go }) {
     return { label: s.title.replace('Induced ', ''), value: values.length ? Math.min(...values) : null, empty: 'not detected' };
   });
 
+  const evaluated = registry?.versions.filter((v) => !v.release) || [];
   const versionBars = [];
-  if (registry) {
-    for (const v of registry.versions) {
-      for (const segment of SEGMENT_ORDER) {
-        const value = v.holdout_mae_by_segment?.[segment];
-        if (value != null) versionBars.push({ category: segment, group: `v${v.version}`, value, status: v.status,
-          extra: [{ label: 'Status', value: v.status }] });
-      }
+  for (const v of evaluated) {
+    for (const segment of SEGMENT_ORDER) {
+      const value = v.holdout_mae_by_segment?.[segment];
+      if (value != null) versionBars.push({ category: segment, group: `v${v.version}`, value, status: v.status,
+        extra: [{ label: 'Status', value: v.status }] });
     }
   }
-  const versionKeys = registry ? registry.versions.map((v) => `v${v.version}`) : [];
+  const versionKeys = evaluated.map((v) => `v${v.version}`);
   const colors = Object.fromEntries(versionKeys.map((k) => [k, versionColor(k)]));
 
   return (
     <div className="page">
       <section className="hero">
         <div className="hero-text">
-          <Badge tone="accent">Phase 3 · Productionization & deployment</Badge>
-          <h2>Predict Delhi bus riding time, watch it in production, and change it safely.</h2>
-          <p>
-            A gradient-boosting model estimates minutes per road segment from 2019 GPS traces. We replay unseen days, detect
-            drift, retrain behind a promotion gate, and keep every version traceable and reversible.
-          </p>
+          {advisor ? (
+            <>
+              <Badge tone="accent">Advisor release · {advisor.status}</Badge>
+              <h2>Delhi transport advisor v{advisor.version}</h2>
+              <p>This release packages the journey planner, Delhi timetables, fares and cab settings with bus model v{advisor.release.components.bus_model.ledger_version}.
+                {checks.length > 0 && ` ${checks.filter((c) => c.passed).length} of ${checks.length} release checks passed.`}
+              </p>
+            </>
+          ) : (
+            <>
+              <h2>Delhi bus travel-time model</h2>
+              <p>Explore the training data, drift alerts and approval checks for each model version.</p>
+            </>
+          )}
           <div className="hero-actions">
-            <button type="button" className="btn btn-primary" onClick={() => go('drift')}><Icon name="activity" size={16} /> See drift detection</button>
-            <button type="button" className="btn" onClick={() => go('registry')}><Icon name="layers" size={16} /> Model versions</button>
+            <button type="button" className="btn btn-primary" onClick={() => go('registry')}><Icon name="layers" size={16} /> {advisor ? 'View advisor release' : 'Model versions'}</button>
+            <button type="button" className="btn" onClick={() => go('drift')}><Icon name="activity" size={16} /> See drift detection</button>
           </div>
         </div>
         <div className="hero-ring">
@@ -53,7 +62,7 @@ export default function Overview({ state, go }) {
       </section>
 
       <div className="kpi-grid">
-        <Kpi icon="layers" label="Serving champion" value={kpis.champion ? `v${kpis.champion}` : '—'}
+        <Kpi icon="layers" label="Bus model champion" value={kpis.champion ? `v${kpis.champion}` : '—'}
           hint={kpis.previous ? `rollback target v${kpis.previous}` : 'run the lifecycle'} />
         <Kpi icon="activity" label="Champion holdout MAE" value={kpis.champion_mae != null ? `${num(kpis.champion_mae)} min` : '—'}
           hint={maeDelta != null ? `${signed(maeDelta)} min vs v1` : null} trend={maeDelta != null && maeDelta < 0 ? 'good' : null} tone="good" />
@@ -92,7 +101,7 @@ export default function Overview({ state, go }) {
             </div>
           )}
         </Card>
-        <Card title="Holdout error by segment and version" subtitle="8 July 2019 · lower is better · rejected version faded">
+        <Card title="Holdout error by trained model" subtitle="8 July 2019 · lower is better · rejected version faded">
           {registry ? (
             <>
             <Legend items={versionKeys.map((k) => ({ label: k, color: colors[k] }))} />

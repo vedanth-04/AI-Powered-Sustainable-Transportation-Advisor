@@ -105,7 +105,7 @@ export default function Deployment({ state, reload }) {
         )}
       </Card>
 
-      <Card title="Every registered version, side by side" subtitle="In-process predictions from the registry artifacts">
+      <Card title="Bus predictions by registered version" subtitle="Advisor releases use their packaged bus model for this prediction.">
         <div className="inline-form">
           <select value={form.segment_id} onChange={(e) => setForm({ ...form, segment_id: e.target.value })}>
             {SEGMENT_ORDER.map((s) => <option key={s} value={s}>{SEGMENT_SHORT[s]}</option>)}
