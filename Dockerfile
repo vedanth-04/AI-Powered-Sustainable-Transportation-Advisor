@@ -13,7 +13,8 @@ RUN python -m pip install --disable-pip-version-check --no-cache-dir \
 COPY src/__init__.py src/config.py ./src/
 COPY src/api/ ./src/api/
 COPY src/features/ ./src/features/
-COPY outputs/phase2_serving/ ./release/
+ARG MODEL_BUNDLE_DIR=outputs/phase2_serving
+COPY ${MODEL_BUNDLE_DIR}/ ./release/
 
 USER 10001:10001
 EXPOSE 8000

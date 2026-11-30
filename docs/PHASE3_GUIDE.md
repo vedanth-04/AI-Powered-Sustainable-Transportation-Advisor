@@ -9,7 +9,7 @@ Phase 3 requirements and where each is met:
 | 3. Complete dashboard of the MLOps pipeline | `dashboard/web/` (React) + `dashboard/server.py` (API) | Web app at `http://127.0.0.1:8050` |
 | 4. Governance and its justification | `docs/PHASE3_GOVERNANCE.md`, `docs/MODEL_CARD.md` | Dashboard → Governance page |
 
-Nothing in Phase 3 modifies the live Phase 2 container, its MLflow registry (`outputs/phase2_registry`) or the GHCR image.
+The replay, promotion and export use the separate Phase 3 registry. The local Docker steps below install the exported champion on the demo port.
 
 ## 1. Prerequisites
 
@@ -50,18 +50,26 @@ Open `http://127.0.0.1:8050`. After the one-time build, only `python -m dashboar
 
 For live editing of the UI, keep the server running and start `npm run dev` in `dashboard\web`, then open `http://localhost:5173`; API calls are forwarded to the server.
 
-## 4. Optional: MLflow UI and serving v2
+## 4. MLflow UI and serving the v2 champion in Docker
 
 ```powershell
 # Phase 3 registry with champion/previous aliases (the exact command is in lifecycle_report.json → mlflow.ui_command)
 mlflow ui --backend-store-uri "sqlite:///$((Resolve-Path outputs/phase3/registry/mlflow.db).Path -replace '\\','/')" --port 5002
-
-# Serve the v2 champion with the unchanged FastAPI code, next to the live v1 container on 8001
-$env:BUS_MODEL_BUNDLE_DIR = "outputs/phase3/serving/v2"
-python -m uvicorn src.api.main:app --port 8002
 ```
 
-On the dashboard's Deployment page, probe `http://127.0.0.1:8001` (v1 container) and `http://127.0.0.1:8002` (v2) to record health and latency. `/health` reports `model_version` 1 or 2.
+Use the approved Phase 3 export to build and check the local champion image.
+
+```powershell
+docker build --build-arg MODEL_BUNDLE_DIR=outputs/phase3/serving/v2 --tag bus-travel-time:champion-v2 .
+$env:BUS_IMAGE_REF = "bus-travel-time:champion-v2"
+$env:BUS_HTTP_PORT = "8001"
+docker compose --project-name phase3-bus-travel-time --file deploy/compose.yml up -d --pull never --wait
+.\.venv-dev\Scripts\python.exe -m scripts.smoke_api --base-url "http://127.0.0.1:$env:BUS_HTTP_PORT" --model-version 2 --expected-minutes 6.272728116582392
+```
+
+If the existing v1 container is using 8001, first serve and smoke-test v2 on an available port such as 8002. Stop the v1 container before moving v2 to 8001. Keeping the stopped v1 container lets you restart it for rollback after stopping v2.
+
+Open [v2 API health](http://127.0.0.1:8001/health) or run a check from the dashboard's **Deployment** page. The health response reports the model version loaded inside the container.
 
 ## 5. Faculty demonstration sequence (about 12 minutes)
 

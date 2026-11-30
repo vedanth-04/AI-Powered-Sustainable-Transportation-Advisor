@@ -1,28 +1,39 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { postJSON } from '../api.js';
 import { Badge, Card, CodeLine, Icon, Status, Table } from '../components/ui.jsx';
 import { LineChart } from '../components/charts.jsx';
 import { num, SEGMENT_ORDER, SEGMENT_SHORT, shortHash, versionColor } from '../lib/format.js';
 
+const LOCAL_API_URL = 'http://127.0.0.1:8001';
+const checkService = (url) => postJSON('/api/service-check', { base_url: url })
+  .catch((exc) => ({ error: exc.message }));
+
 export default function Deployment({ state, reload }) {
   const { release, state: deployState, workflows, export: bundle, checks } = state.deployment;
-  const [baseUrl, setBaseUrl] = useState('http://127.0.0.1:8001');
+  const [baseUrl, setBaseUrl] = useState(LOCAL_API_URL);
   const [probe, setProbe] = useState(null);
-  const [probing, setProbing] = useState(false);
+  const [probing, setProbing] = useState(true);
   const [form, setForm] = useState({ segment_id: SEGMENT_ORDER[0], date: '2019-07-08', time: '17:10' });
   const [prediction, setPrediction] = useState(null);
   const [predicting, setPredicting] = useState(false);
 
+  useEffect(() => {
+    let cancelled = false;
+    checkService(LOCAL_API_URL).then((result) => {
+      if (cancelled) return;
+      setProbe(result);
+      setProbing(false);
+      if (!result.error) reload();
+    });
+    return () => { cancelled = true; };
+  }, [reload]);
+
   const runProbe = async () => {
     setProbing(true);
-    try {
-      setProbe(await postJSON('/api/service-check', { base_url: baseUrl }));
-      reload();
-    } catch (exc) {
-      setProbe({ error: exc.message });
-    } finally {
-      setProbing(false);
-    }
+    const result = await checkService(baseUrl);
+    setProbe(result);
+    setProbing(false);
+    if (!result.error) reload();
   };
   const runPredict = async () => {
     setPredicting(true);
@@ -42,17 +53,69 @@ export default function Deployment({ state, reload }) {
   ];
   const ok = history.filter((c) => c.health_status === 200 && c.predict_status === 200).length;
   const maxMinutes = Math.max(1, ...(prediction?.predictions || []).map((p) => p.minutes || 0));
+  const servedVersion = probe?.health_response?.model_version;
+  const predictedVersion = probe?.predict_response?.model_version;
+  const championVersion = state.registry?.aliases?.champion;
+  const ready = probe?.health_status === 200 && probe.health_response?.status === 'ready' && servedVersion != null;
+  const predictionPassed = ready && probe.predict_status === 200 && predictedVersion === servedVersion;
+  const servingChampion = predictionPassed && servedVersion === championVersion;
+  const deploymentStatus = probing ? 'Checking…' : servingChampion ? `Serving champion v${servedVersion}`
+    : ready ? `Serving v${servedVersion}` : 'API unavailable';
+  const deploymentTone = probing ? 'accent' : servingChampion ? 'good' : ready ? 'warn' : 'bad';
 
   return (
     <div className="page">
+      <Card title="Live local deployment" subtitle="Checks the local model API when you open Deployment."
+        action={<span role="status"><Badge tone={deploymentTone}>{deploymentStatus}</Badge></span>}>
+        <div className="inline-form">
+          <input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} spellCheck={false} aria-label="API base URL" />
+          <button type="button" className="btn btn-primary" onClick={runProbe} disabled={probing}>
+            <Icon name="play" size={14} /> {probing ? 'Checking…' : 'Run check'}
+          </button>
+          {ready && <a className="btn" href={`${probe.base_url}/docs`} target="_blank" rel="noreferrer">Swagger UI <Icon name="arrow" size={14} /></a>}
+        </div>
+        {probe && (probe.error ? <div className="banner banner-bad"><Icon name="alert" /> {probe.error}</div> : (
+          <>
+            <p className="muted small">
+              {probe.base_url} · Checked {new Date(probe.checked_at).toLocaleTimeString()}
+              {championVersion != null && <> · Registry champion v{championVersion}</>}
+            </p>
+            {ready && championVersion != null && servedVersion !== championVersion && (
+              <div className="banner banner-warn"><Icon name="alert" /> The checked API reports v{servedVersion}. The registry champion is v{championVersion}.</div>
+            )}
+            <div className="probe-result">
+              <div className={`probe ${ready ? 'ok' : 'fail'}`}>
+                <span className="label">GET /health</span>
+                <strong>{probe.health_status ?? 'no response'}</strong>
+                <span>{probe.health_latency_ms} ms</span>
+                {ready && <Badge tone="accent">model v{servedVersion}</Badge>}
+              </div>
+              <div className={`probe ${predictionPassed ? 'ok' : 'fail'}`}>
+                <span className="label">POST /predict/bus</span>
+                <strong>{probe.predict_status ?? 'no response'}</strong>
+                <span>{probe.predict_latency_ms} ms</span>
+                {predictedVersion != null && <Badge tone={predictionPassed ? 'good' : 'warn'}>model v{predictedVersion}</Badge>}
+                {probe.predict_response?.duration_minutes && <Badge tone={predictionPassed ? 'good' : 'warn'}>{num(probe.predict_response.duration_minutes, 3)} min</Badge>}
+              </div>
+            </div>
+          </>
+        ))}
+        {history.length > 0 && (
+          <>
+            <p className="muted small">{history.length} checks recorded · success rate {Math.round((ok / history.length) * 100)}%</p>
+            {history.length > 1 && <LineChart series={latency} xLabel="Check number" yLabel="Latency (ms)" format={(v) => `${v.toFixed(0)} ms`} height={200} />}
+          </>
+        )}
+      </Card>
+
       <div className="grid-2">
-        <Card title="Live Phase 2 release (v1)" subtitle="GHCR image pinned by digest" action={<Badge tone="good">released</Badge>}>
+        <Card title="Phase 2 release record (v1)" subtitle="Published GHCR image pinned by digest" action={<Badge tone="good">released</Badge>}>
           {release ? (
             <div className="facts">
               <div><span className="label">Image digest</span><code>{shortHash(release.image.split('@')[1], 24)}</code></div>
               <div><span className="label">Expected demo prediction</span><span>{num(release.expected_minutes, 4)} min</span></div>
               <div><span className="label">Release run</span><a href={release.release_run} target="_blank" rel="noreferrer">GitHub Actions <Icon name="arrow" size={12} /></a></div>
-              {deployState && <div><span className="label">Local Compose</span><span>v{deployState.active.model_version} on port {deployState.active.port}</span></div>}
+              {deployState && <div><span className="label">Recorded Phase 2 install</span><span>v{deployState.active.model_version} on port {deployState.active.port}</span></div>}
               <div><span className="label">CI workflows</span><span className="chips">{workflows.map((w) => <span key={w} className="chip">{w}</span>)}</span></div>
             </div>
           ) : <p className="muted">No Phase 2 deployment record found.</p>}
@@ -65,45 +128,13 @@ export default function Deployment({ state, reload }) {
                 <div><span className="label">Manifest sha256</span><code>{shortHash(bundle.manifest_sha256, 16)}</code></div>
                 <div><span className="label">Demo prediction</span><span>{num(bundle.demo_prediction_minutes, 3)} min</span></div>
               </div>
-              <p className="label">Serve it next to v1</p>
+              <p className="label">Serve the exported bundle with Python</p>
               <CodeLine text={bundle.serve_command} />
               <p className="muted small">Publishing a v2 image still goes through the release approval workflow.</p>
             </>
           ) : <p className="muted">Run the lifecycle to export the champion.</p>}
         </Card>
       </div>
-
-      <Card title="Service health probe" subtitle="Black-box check of a running API: GET /health and POST /predict/bus with the documented example">
-        <div className="inline-form">
-          <input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} spellCheck={false} aria-label="API base URL" />
-          <button type="button" className="btn btn-primary" onClick={runProbe} disabled={probing}>
-            <Icon name="play" size={14} /> {probing ? 'Checking…' : 'Run check'}
-          </button>
-          <span className="muted small">v1 container: 8001 · v2 bundle: 8002</span>
-        </div>
-        {probe && (probe.error ? <div className="banner banner-bad"><Icon name="alert" /> {probe.error}</div> : (
-          <div className="probe-result">
-            <div className={`probe ${probe.health_status === 200 ? 'ok' : 'fail'}`}>
-              <span className="label">GET /health</span>
-              <strong>{probe.health_status ?? 'no response'}</strong>
-              <span>{probe.health_latency_ms} ms</span>
-              {probe.health_response?.model_version && <Badge tone="accent">model v{probe.health_response.model_version}</Badge>}
-            </div>
-            <div className={`probe ${probe.predict_status === 200 ? 'ok' : 'fail'}`}>
-              <span className="label">POST /predict/bus</span>
-              <strong>{probe.predict_status ?? 'no response'}</strong>
-              <span>{probe.predict_latency_ms} ms</span>
-              {probe.predict_response?.duration_minutes && <Badge tone="good">{num(probe.predict_response.duration_minutes, 3)} min</Badge>}
-            </div>
-          </div>
-        ))}
-        {history.length > 0 && (
-          <>
-            <p className="muted small">{history.length} checks recorded · success rate {Math.round((ok / history.length) * 100)}%</p>
-            {history.length > 1 && <LineChart series={latency} xLabel="Check number" yLabel="Latency (ms)" format={(v) => `${v.toFixed(0)} ms`} height={200} />}
-          </>
-        )}
-      </Card>
 
       <Card title="Bus predictions by registered version" subtitle="Advisor releases use their packaged bus model for this prediction.">
         <div className="inline-form">

@@ -316,8 +316,8 @@ nav { display: flex; flex-direction: column; gap: 3px; }
 .steps li { display: flex; gap: 10px; align-items: center; }
 
 /* ----- deployment ----- */
-.probe-result { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
-.probe { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--border); background: var(--panel-2); }
+.probe-result { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 12px; margin-bottom: 12px; }
+.probe { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--border); background: var(--panel-2); }
 .probe .label { margin: 0; }
 .probe strong { font-size: 18px; }
 .probe.ok { border-color: var(--good); }
